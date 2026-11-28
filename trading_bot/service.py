@@ -30,6 +30,7 @@ from trading_bot.state import StateStore
 from trading_bot.coinbase_feed import CoinbasePriceFeed
 from trading_bot.strategies.altcoin_rotation import AltcoinRotationStrategy
 from trading_bot.strategies.btc_5min import BTC5MinSpreadStrategy
+from trading_bot.strategies.har_updown import HarUpDownStrategy
 from trading_bot.strategies.crypto_markets import CryptoMarketsStrategy
 from trading_bot.strategies.gdp_nowcast import GdpNowcastStrategy
 from trading_bot.clients_nowcast import GdpNowClient
@@ -331,6 +332,22 @@ class TradingBotService:
             live_kalshi_trading=not config.paper_mode and self.kalshi_client.can_trade,
         )
 
+        # Polymarket Up/Down strategy (HAR volatility + Student-t valuation).  It keeps
+        # its own price feed because HAR needs 15+ minutes of dense history.
+        self.har_updown_strategy = HarUpDownStrategy(
+            config=config.har_updown,
+            price_feed=CoinbasePriceFeed(
+                client=self.coinbase_client,
+                symbols=[config.har_updown.product_id],
+                history_seconds=config.har_updown.price_history_seconds,
+                logger=logger,
+            ),
+            gamma_client=self.gamma_client,
+            clob_client=self.clob_client,
+            polymarket_broker=self.polymarket_broker,
+            logger=logger,
+        )
+
         # Kalshi balance cache (avoids network call on every summary)
         # Every public method below loads state, mutates it and saves it. Telegram commands run
         # some of them on worker threads while the scheduler runs others, so without this lock
@@ -517,6 +534,16 @@ class TradingBotService:
             module_results["btc5min"] = self._run_module(
                 "btc5min",
                 lambda: self.btc5min_strategy.run(
+                    state,
+                    broker=self.broker,
+                    risk_manager=self.risk_manager,
+                    now=now,
+                ),
+            )
+        if command == "har_updown":
+            module_results["har_updown"] = self._run_module(
+                "har_updown",
+                lambda: self.har_updown_strategy.run_once(
                     state,
                     broker=self.broker,
                     risk_manager=self.risk_manager,

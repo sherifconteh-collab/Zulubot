@@ -285,6 +285,49 @@ class BTC5MinConfig:
 
 
 @dataclass(frozen=True)
+class HarUpDownConfig:
+    """Polymarket crypto "Up or Down" strategy: HAR volatility + Student-t valuation.
+
+    Off by default.  Each cycle values the Up and Down contracts of the current
+    window, compares that with the real ask (plus the taker fee), and buys the
+    side whose modeled edge clears ``min_edge``.  Positions are held to
+    settlement - there is no stop-loss or take-profit.
+    """
+
+    enabled: bool = False
+    product_id: str = "BTC-USD"              # Coinbase product used as the price feed
+    slug_prefix: str = "btc"                 # Polymarket slug: <prefix>-updown-<N>m-<epoch>
+    window_minutes: list[int] = field(default_factory=lambda: [5])
+    scan_interval_seconds: float = 20.0
+    price_history_seconds: float = 1500.0    # must cover 15 min of HAR input plus a 15m window
+    min_history_seconds: float = 600.0       # warm-up before the first trade
+    max_price_age_seconds: float = 20.0      # skip when the spot feed is stale
+    max_reference_gap_seconds: float = 20.0  # window-start price must be this close to a sample
+    # Valuation
+    student_t_df: float = 4.0                # fat tails; must be > 2
+    settlement: str = "twap"                 # twap (market rule) | spot (closing price)
+    drift_per_second: float = 0.0            # mu_tau = drift_per_second * remaining seconds
+    # Entry rules
+    min_edge: float = 0.04                   # modeled edge per share after fees, in dollars
+    max_edge: float = 0.30                   # a larger "edge" usually means a bad input, so skip
+    min_entry_price: float = 0.05
+    max_entry_price: float = 0.95
+    min_seconds_elapsed: float = 20.0
+    min_seconds_remaining: float = 30.0
+    max_slippage: float = 0.02               # worst price above the best ask we will walk to
+    # Sizing
+    kelly_fraction: float = 0.25
+    max_trade_usd: float = 100.0
+    min_trade_usd: float = 5.0
+    max_open_positions: int = 4
+    fallback_max_trade_usd: float = 25.0     # cap when the order book is unavailable
+    # Online HAR fit
+    har_ridge: float = 20.0
+    har_min_fit_samples: int = 40
+    settle_fallback_seconds: float = 300.0   # settle from our own feed if Gamma is silent this long
+
+
+@dataclass(frozen=True)
 class LeadsConfig:
     """Telegram lead/watchlist push controls."""
     enabled: bool = True
@@ -695,6 +738,7 @@ class AppConfig:
     latency_arb: LatencyArbConfig
     volatility: VolatilityConfig
     btc5min: BTC5MinConfig
+    har_updown: HarUpDownConfig
     learning: LearningConfig
     leads: LeadsConfig
     markov: MarkovStrategyConfig
@@ -920,6 +964,26 @@ class AppConfig:
                 min_kalshi_volume_usd=_env_float("BTC5MIN_MIN_KALSHI_VOLUME_USD", 3_000.0),
                 min_poly_volume_usd=_env_float("BTC5MIN_MIN_POLY_VOLUME_USD", 50_000.0),
                 spot_trading_enabled=_env_bool("BTC5MIN_SPOT_TRADING_ENABLED", True),
+            ),
+            har_updown=HarUpDownConfig(
+                enabled=_env_bool("HAR_UPDOWN_ENABLED", False),
+                product_id=os.getenv("HAR_UPDOWN_PRODUCT_ID", "BTC-USD").strip(),
+                slug_prefix=os.getenv("HAR_UPDOWN_SLUG_PREFIX", "btc").strip().lower(),
+                window_minutes=[int(v) for v in _env_list("HAR_UPDOWN_WINDOW_MINUTES", ["5"]) if v.strip().isdigit()] or [5],
+                scan_interval_seconds=_env_float("HAR_UPDOWN_SCAN_INTERVAL_SECONDS", 20.0),
+                student_t_df=_env_float("HAR_UPDOWN_STUDENT_T_DF", 4.0),
+                settlement=os.getenv("HAR_UPDOWN_SETTLEMENT", "twap").strip().lower(),
+                drift_per_second=_env_float("HAR_UPDOWN_DRIFT_PER_SECOND", 0.0),
+                min_edge=_env_float("HAR_UPDOWN_MIN_EDGE", 0.04),
+                max_edge=_env_float("HAR_UPDOWN_MAX_EDGE", 0.30),
+                min_entry_price=_env_float("HAR_UPDOWN_MIN_ENTRY_PRICE", 0.05),
+                max_entry_price=_env_float("HAR_UPDOWN_MAX_ENTRY_PRICE", 0.95),
+                min_seconds_remaining=_env_float("HAR_UPDOWN_MIN_SECONDS_REMAINING", 30.0),
+                max_slippage=_env_float("HAR_UPDOWN_MAX_SLIPPAGE", 0.02),
+                kelly_fraction=_env_float("HAR_UPDOWN_KELLY_FRACTION", 0.25),
+                max_trade_usd=_env_float("HAR_UPDOWN_MAX_TRADE_USD", 100.0),
+                min_trade_usd=_env_float("HAR_UPDOWN_MIN_TRADE_USD", 5.0),
+                max_open_positions=_env_int("HAR_UPDOWN_MAX_OPEN_POSITIONS", 4),
             ),
             learning=LearningConfig(
                 enabled=_env_bool("LEARNING_ENABLED", True),

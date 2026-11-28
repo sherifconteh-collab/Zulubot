@@ -148,6 +148,8 @@ class PolymarketStrategy:
             return
 
         for symbol, position in list(prediction_positions.items()):
+            if position.meta.get("hold_to_settlement"):
+                continue  # settled by the strategy that opened it
             condition_id = position.meta.get("condition_id", "")
             if not condition_id:
                 continue
@@ -189,6 +191,8 @@ class PolymarketStrategy:
             return
 
         for symbol, position in list(prediction_positions.items()):
+            if position.meta.get("hold_to_settlement"):
+                continue  # no take-profit or stop-loss on bets held to settlement
             token_id = position.meta.get("token_id", "")
             if not token_id:
                 continue

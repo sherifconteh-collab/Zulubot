@@ -4,6 +4,13 @@ Every pull request adds its entry under **[Unreleased]**. A weekly workflow (`.g
 
 ## [Unreleased]
 
+### New: Polymarket "Up or Down" strategy (HAR volatility + Student-t valuation), paper mode
+- New strategy `har_updown`, off by default (`HAR_UPDOWN_ENABLED=true`). Each cycle it forecasts BTC variance for the rest of the open 5-minute window with a HAR-RV model (log of the 1, 5 and 15 minute realized variance; coefficients start at a persistence prior and are refit online), values Up with a Student-t model, `p_up = 1 - T_nu[(ln(K/S) - mu) / s]`, and gives Down the rest. It compares each side's probability with the real ask walked through the order book plus the market's taker fee, buys the side whose edge clears `HAR_UPDOWN_MIN_EDGE`, sizes it by fractional Kelly under the existing risk caps, and holds to settlement with no stop-loss or take-profit.
+- These markets resolve on the Chainlink 60-second time-weighted average over the window, not the closing price, so by default the model solves for the level the remaining average must reach (`HAR_UPDOWN_SETTLEMENT=twap`); `spot` gives the plain closing-price formula.
+- Skips are explicit and logged: warm-up (about 10 minutes of price history after a restart), stale spot feed, no window-start reference, edge below the minimum or implausibly large (above 0.30), price outside 5c to 95c, slippage that eats the edge, and the kill switch or daily halt. Positions settle from Polymarket's resolution, falling back to the bot's own price feed if Polymarket is silent for 5 minutes.
+- Runs only in paper mode; live Polymarket execution is still not implemented. New `/harupdown` Telegram command and `python -m trading_bot har_updown`.
+- Fixed: Polymarket's `clobTokenIds` arrives as a JSON string and was split on commas, which broke token ids for any market that relies on that field. Trailing stops and the threshold Polymarket strategy no longer close positions flagged as held to settlement.
+
 ## [2026.11.0] — 2026-11-16
 
 ### The bot keeps your Kalshi balance on the shards it bets on

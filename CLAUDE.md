@@ -11,7 +11,8 @@ Paper trading bot with multi-strategy async architecture deployed on Railway.
 
 ## Project Structure
 - `trading_bot/` — Main package
-  - `strategies/` — 6 strategies: stocks, crypto, altcoin rotation, Kalshi predictions, latency arb, Polymarket
+  - `strategies/` — stocks, crypto, altcoin rotation, Kalshi predictions, latency arb, Polymarket, and `har_updown` (Polymarket BTC Up/Down: HAR volatility + Student-t valuation, paper mode, hold to settlement)
+  - `har_model.py` — stdlib-only HAR-RV forecaster, Student-t CDF and fee model used by `har_updown`
   - `integrations/` — AI analysis (trading_agents), analyst personas, Freqtrade backtesting
   - `service.py` — Core TradingBotService orchestrator
   - `scheduler.py` — SchedulerService daemon loop
@@ -41,7 +42,8 @@ python -m unittest discover -s tests -p "test_*.py"
 ## Key Commands
 - `python -m trading_bot run-daemon` — Start scheduler daemon
 - `python -m trading_bot run-once <strategy>` — Single strategy run
-- Telegram: `/status`, `/positions`, `/crypto`, `/stocks`, `/pause`, `/resume`, `/kill`
+- `python -m trading_bot har_updown` — one Up/Down cycle (enable with `HAR_UPDOWN_ENABLED=true`)
+- Telegram: `/status`, `/positions`, `/crypto`, `/stocks`, `/harupdown`, `/pause`, `/resume`, `/kill`
 
 ## Important Notes
 - Never commit `.env` files or API keys
