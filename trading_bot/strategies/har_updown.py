@@ -123,30 +123,47 @@ def value_window(
     spot: float,
     var_rate: float,
     config: HarUpDownConfig,
+    reference: float | None = None,
+    avg_window_seconds: float | None = None,
 ) -> Valuation | None:
-    """Model P(Up) for one window, or None when the reference price is unknown."""
+    """Model P(Up) for one window, or None when the reference price is unknown.
+
+    The contract settles on the average of the price over the last
+    ``avg_window_seconds`` of the window: the whole window for Polymarket
+    (default for ``settlement="twap"``), the final 60 seconds for Kalshi, and 0
+    for a plain closing price (``settlement="spot"``).  While more than that
+    window remains, the final average has variance ``rate * (tau - w + w/3)``.
+    Once inside it, the elapsed part is locked in: solve for the level the
+    remaining average must reach and use ``rate * tau / 3``.
+    ``reference`` overrides the window-start price taken from the feed.
+    """
     elapsed = now - window_start
     remaining = window_seconds - elapsed
     if remaining <= 0 or elapsed < 0:
         return None
-    reference = price_at(samples, window_start, config.max_reference_gap_seconds)
+    gap = config.max_reference_gap_seconds
+    if reference is None:
+        reference = price_at(samples, window_start, gap)
     if reference is None:
         return None
 
+    if avg_window_seconds is None:
+        avg_window_seconds = 0.0 if config.settlement == "spot" else window_seconds
+    w = min(max(avg_window_seconds, 0.0), window_seconds)
     drift = config.drift_per_second * remaining
-    if config.settlement == "spot":
-        effective = reference
+
+    effective = reference
+    if w <= 0:
         variance = var_rate * remaining
+    elif remaining >= w:
+        variance = var_rate * (remaining - w + w / 3.0)
     else:
-        # Up iff (elapsed * avg_elapsed + remaining * avg_remaining) / T >= reference.
-        avg_elapsed = (
-            time_weighted_average(samples, window_start, now, config.max_reference_gap_seconds)
-            if elapsed > 0 else reference
-        )
-        if avg_elapsed is None:
+        # Up iff (done * avg_done + remaining * avg_remaining) / w >= reference.
+        done = w - remaining
+        avg_done = time_weighted_average(samples, window_start + window_seconds - w, now, gap)
+        if avg_done is None:
             return None
-        effective = (reference * window_seconds - elapsed * avg_elapsed) / remaining
-        # Variance of the log of a Brownian average over the remaining time is rate * tau / 3.
+        effective = (reference * w - done * avg_done) / remaining
         variance = var_rate * remaining / 3.0
         if effective <= 0:
             return Valuation(1.0, reference, effective, variance, elapsed, remaining)
@@ -191,8 +208,12 @@ def walk_asks(
     max_price: float,
     fee_rate: float,
     fee_exponent: float,
+    whole_shares: bool = False,
 ) -> Fill | None:
-    """Buy as much as ``budget`` allows from the ask side, up to ``max_price``."""
+    """Buy as much as ``budget`` allows from the ask side, up to ``max_price``.
+
+    ``whole_shares`` buys integer contract counts (Kalshi).
+    """
     shares = 0.0
     cost = 0.0
     for price, size in asks:
@@ -200,6 +221,8 @@ def walk_asks(
             break
         per_share = price + taker_fee_per_share(price, rate=fee_rate, exponent=fee_exponent)
         take = min(size, (budget - cost) / per_share)
+        if whole_shares:
+            take = math.floor(take)
         if take <= 0:
             break
         shares += take

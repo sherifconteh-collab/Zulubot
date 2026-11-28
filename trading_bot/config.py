@@ -328,6 +328,27 @@ class HarUpDownConfig:
 
 
 @dataclass(frozen=True)
+class HarUpDownKalshiConfig(HarUpDownConfig):
+    """Kalshi version of the HAR + Student-t Up/Down strategy (``KXBTC15M``).
+
+    Same model and entry rules as ``HarUpDownConfig``.  The market settles on the
+    average of the last 60 seconds of the CF Benchmarks BRTI, so the final
+    ``avg_window_seconds`` of the window are averaged rather than the whole window.
+    Trades live only when the bot is out of paper mode and Kalshi credentials exist.
+    """
+
+    series_ticker: str = "KXBTC15M"
+    avg_window_seconds: float = 60.0
+    # Kalshi taker fee per contract is ceil(coefficient * P * (1 - P)); Kalshi does not
+    # publish the coefficient through the API, so check it against your fee schedule.
+    fee_coefficient: float = 0.07
+    # Skip when our feed's window-start price differs from Kalshi's published target
+    # price by more than this fraction: it means the feed and the BRTI index disagree.
+    max_basis_fraction: float = 0.0015
+    cash_bucket: str = "kalshi"
+
+
+@dataclass(frozen=True)
 class LeadsConfig:
     """Telegram lead/watchlist push controls."""
     enabled: bool = True
@@ -739,6 +760,7 @@ class AppConfig:
     volatility: VolatilityConfig
     btc5min: BTC5MinConfig
     har_updown: HarUpDownConfig
+    har_updown_kalshi: HarUpDownKalshiConfig
     learning: LearningConfig
     leads: LeadsConfig
     markov: MarkovStrategyConfig
@@ -984,6 +1006,27 @@ class AppConfig:
                 max_trade_usd=_env_float("HAR_UPDOWN_MAX_TRADE_USD", 100.0),
                 min_trade_usd=_env_float("HAR_UPDOWN_MIN_TRADE_USD", 5.0),
                 max_open_positions=_env_int("HAR_UPDOWN_MAX_OPEN_POSITIONS", 4),
+            ),
+            har_updown_kalshi=HarUpDownKalshiConfig(
+                enabled=_env_bool("HAR_KALSHI_ENABLED", False),
+                series_ticker=os.getenv("HAR_KALSHI_SERIES_TICKER", "KXBTC15M").strip().upper(),
+                product_id=os.getenv("HAR_KALSHI_PRODUCT_ID", "BTC-USD").strip(),
+                scan_interval_seconds=_env_float("HAR_KALSHI_SCAN_INTERVAL_SECONDS", 20.0),
+                student_t_df=_env_float("HAR_KALSHI_STUDENT_T_DF", 4.0),
+                drift_per_second=_env_float("HAR_KALSHI_DRIFT_PER_SECOND", 0.0),
+                avg_window_seconds=_env_float("HAR_KALSHI_AVG_WINDOW_SECONDS", 60.0),
+                fee_coefficient=_env_float("HAR_KALSHI_FEE_COEFFICIENT", 0.07),
+                max_basis_fraction=_env_float("HAR_KALSHI_MAX_BASIS_FRACTION", 0.0015),
+                min_edge=_env_float("HAR_KALSHI_MIN_EDGE", 0.04),
+                max_edge=_env_float("HAR_KALSHI_MAX_EDGE", 0.30),
+                min_entry_price=_env_float("HAR_KALSHI_MIN_ENTRY_PRICE", 0.05),
+                max_entry_price=_env_float("HAR_KALSHI_MAX_ENTRY_PRICE", 0.95),
+                min_seconds_remaining=_env_float("HAR_KALSHI_MIN_SECONDS_REMAINING", 45.0),
+                max_slippage=_env_float("HAR_KALSHI_MAX_SLIPPAGE", 0.02),
+                kelly_fraction=_env_float("HAR_KALSHI_KELLY_FRACTION", 0.25),
+                max_trade_usd=_env_float("HAR_KALSHI_MAX_TRADE_USD", 100.0),
+                min_trade_usd=_env_float("HAR_KALSHI_MIN_TRADE_USD", 5.0),
+                max_open_positions=_env_int("HAR_KALSHI_MAX_OPEN_POSITIONS", 2),
             ),
             learning=LearningConfig(
                 enabled=_env_bool("LEARNING_ENABLED", True),

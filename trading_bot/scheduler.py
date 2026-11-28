@@ -39,6 +39,7 @@ class SchedulerService:
         self._last_crypto_run: datetime | None = None
         self._last_btc5min_run: datetime | None = None
         self._last_har_updown_run: datetime | None = None
+        self._last_har_kalshi_run: datetime | None = None
         self._last_polymarket_run: datetime | None = None
         self._last_rotation_run: datetime | None = None
         self._last_stock_run: datetime | None = None
@@ -60,10 +61,11 @@ class SchedulerService:
             self._effective_poll_interval = min(
                 self._effective_poll_interval, config.latency_arb.scan_interval_seconds
             )
-        if config.har_updown.enabled:
-            self._effective_poll_interval = min(
-                self._effective_poll_interval, config.har_updown.scan_interval_seconds
-            )
+        for har_cfg in (config.har_updown, config.har_updown_kalshi):
+            if har_cfg.enabled:
+                self._effective_poll_interval = min(
+                    self._effective_poll_interval, har_cfg.scan_interval_seconds
+                )
 
     async def run_forever(self) -> None:
         """Main daemon loop. Runs until shutdown signal received."""
@@ -171,6 +173,18 @@ class SchedulerService:
             if result is not None:
                 module_results.append(result)
             self._last_har_updown_run = now
+            if result is not None and result.get("risk", {}).get("kill_switch_active"):
+                await self._finalize_trade_notifications(module_results)
+                trade_notification_sent = bool(module_results)
+                await self._handle_kill_switch(result)
+                return
+
+        # Kalshi 15-minute BTC Up/Down (HAR + Student-t)
+        if self._should_run_har_kalshi(now):
+            result = await self._run_module("har_kalshi", now)
+            if result is not None:
+                module_results.append(result)
+            self._last_har_kalshi_run = now
             if result is not None and result.get("risk", {}).get("kill_switch_active"):
                 await self._finalize_trade_notifications(module_results)
                 trade_notification_sent = bool(module_results)
@@ -417,6 +431,14 @@ class SchedulerService:
             return True
         elapsed = (now - self._last_crypto_run).total_seconds()
         return elapsed >= self.scheduler_config.crypto_interval_minutes * 60
+
+    def _should_run_har_kalshi(self, now: datetime) -> bool:
+        if not self.config.har_updown_kalshi.enabled:
+            return False
+        if self._last_har_kalshi_run is None:
+            return True
+        elapsed = (now - self._last_har_kalshi_run).total_seconds()
+        return elapsed >= self.config.har_updown_kalshi.scan_interval_seconds
 
     def _should_run_har_updown(self, now: datetime) -> bool:
         if not self.config.har_updown.enabled:

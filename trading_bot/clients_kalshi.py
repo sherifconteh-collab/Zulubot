@@ -102,6 +102,29 @@ def parse_top_of_book(book: dict[str, Any]) -> dict[str, float]:
     }
 
 
+def parse_ask_ladders(book: dict[str, Any]) -> dict[str, list[tuple[float, float]]]:
+    """Full ask ladders ``{"yes": [(price, size)], "no": [...]}``, cheapest first.
+
+    Kalshi lists only bids.  A NO bid at ``p`` is an offer to sell YES at
+    ``1 - p`` (and the reverse), so each side's asks are the other side's bids
+    mirrored.  Same layouts as ``parse_top_of_book``.
+    """
+    if "orderbook_fp" in book:
+        ob = book["orderbook_fp"] or {}
+        yes_raw, no_raw, cents = ob.get("yes_dollars"), ob.get("no_dollars"), False
+    else:
+        ob = book.get("orderbook", book) or {}
+        yes_raw, no_raw = ob.get("yes_dollars") or ob.get("yes"), ob.get("no_dollars") or ob.get("no")
+        cents = "yes_dollars" not in ob and "no_dollars" not in ob
+    scale = 100.0 if cents else 1.0
+    yes_bids = [(p / scale, q) for p, q in _levels(yes_raw)]
+    no_bids = [(p / scale, q) for p, q in _levels(no_raw)]
+    return {
+        "yes": sorted((round(1.0 - p, 4), q) for p, q in no_bids if 0 < p < 1 and q > 0),
+        "no": sorted((round(1.0 - p, 4), q) for p, q in yes_bids if 0 < p < 1 and q > 0),
+    }
+
+
 def order_fill_count(result: dict[str, Any]) -> int | None:
     """Contracts filled according to an order response, or None if it can't be told.
 

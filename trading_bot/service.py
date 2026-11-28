@@ -31,6 +31,7 @@ from trading_bot.coinbase_feed import CoinbasePriceFeed
 from trading_bot.strategies.altcoin_rotation import AltcoinRotationStrategy
 from trading_bot.strategies.btc_5min import BTC5MinSpreadStrategy
 from trading_bot.strategies.har_updown import HarUpDownStrategy
+from trading_bot.strategies.har_updown_kalshi import KalshiHarUpDownStrategy
 from trading_bot.strategies.crypto_markets import CryptoMarketsStrategy
 from trading_bot.strategies.gdp_nowcast import GdpNowcastStrategy
 from trading_bot.clients_nowcast import GdpNowClient
@@ -332,16 +333,25 @@ class TradingBotService:
             live_kalshi_trading=not config.paper_mode and self.kalshi_client.can_trade,
         )
 
-        # Polymarket Up/Down strategy (HAR volatility + Student-t valuation).  It keeps
-        # its own price feed because HAR needs 15+ minutes of dense history.
+        # Up/Down strategies (HAR volatility + Student-t valuation) on Polymarket and Kalshi.
+        # They share one price feed because HAR needs 15+ minutes of dense history.
+        har_cfgs = (config.har_updown, config.har_updown_kalshi)
+        self.har_feed = CoinbasePriceFeed(
+            client=self.coinbase_client,
+            symbols=sorted({c.product_id for c in har_cfgs}),
+            history_seconds=max(c.price_history_seconds for c in har_cfgs),
+            logger=logger,
+        )
+        self.har_updown_kalshi_strategy = KalshiHarUpDownStrategy(
+            config=config.har_updown_kalshi,
+            price_feed=self.har_feed,
+            kalshi_client=self.kalshi_client,
+            logger=logger,
+            live_trading=not config.paper_mode and self.kalshi_client.can_trade,
+        )
         self.har_updown_strategy = HarUpDownStrategy(
             config=config.har_updown,
-            price_feed=CoinbasePriceFeed(
-                client=self.coinbase_client,
-                symbols=[config.har_updown.product_id],
-                history_seconds=config.har_updown.price_history_seconds,
-                logger=logger,
-            ),
+            price_feed=self.har_feed,
             gamma_client=self.gamma_client,
             clob_client=self.clob_client,
             polymarket_broker=self.polymarket_broker,
@@ -544,6 +554,16 @@ class TradingBotService:
             module_results["har_updown"] = self._run_module(
                 "har_updown",
                 lambda: self.har_updown_strategy.run_once(
+                    state,
+                    broker=self.broker,
+                    risk_manager=self.risk_manager,
+                    now=now,
+                ),
+            )
+        if command == "har_kalshi":
+            module_results["har_kalshi"] = self._run_module(
+                "har_kalshi",
+                lambda: self.har_updown_kalshi_strategy.run_once(
                     state,
                     broker=self.broker,
                     risk_manager=self.risk_manager,
