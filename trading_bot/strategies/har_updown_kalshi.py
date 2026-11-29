@@ -272,7 +272,17 @@ class KalshiHarUpDownStrategy:
         if budget < cfg.min_trade_usd:
             return skip("size_below_minimum")
 
-        limit_price = side["ask"] + cfg.max_slippage
+        # The limit is the worst price we accept, so it must still leave min_edge after the
+        # fee: lower it to the highest whole-cent price that does, as the order is in cents.
+        limit_cents = min(99, math.ceil((side["ask"] + cfg.max_slippage) * 100))
+        max_all_in = side["prob"] - cfg.min_edge
+        while limit_cents > 0 and (
+            limit_cents / 100 + taker_fee_per_share(limit_cents / 100, rate=cfg.fee_coefficient) > max_all_in
+        ):
+            limit_cents -= 1
+        if limit_cents / 100 < side["ask"]:
+            return skip("edge_below_threshold_at_limit")
+        limit_price = limit_cents / 100
         fill = walk_asks(
             side["asks"], budget=budget, max_price=limit_price,
             fee_rate=cfg.fee_coefficient, fee_exponent=1.0, whole_shares=True,
@@ -284,8 +294,7 @@ class KalshiHarUpDownStrategy:
             return skip("slippage_kills_edge")
         # A live order can fill anywhere up to the limit, so size it to the worst price
         # and book the confirmed cost; paper fills at the walked book price.
-        limit_cents = min(99, math.ceil(limit_price * 100))
-        worst_case_price = limit_cents / 100 + taker_fee_per_share(limit_cents / 100, rate=cfg.fee_coefficient)
+        worst_case_price = limit_price + taker_fee_per_share(limit_price, rate=cfg.fee_coefficient)
         booked_price = fill.avg_price
         if self.live_trading:
             contracts = min(contracts, math.floor(budget / worst_case_price))

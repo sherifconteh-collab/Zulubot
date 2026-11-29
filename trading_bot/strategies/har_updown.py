@@ -94,6 +94,9 @@ def time_weighted_average(
     points.extend(s for s in samples if start < s[0] <= end)
     if points[-1][0] < end:
         points.append((end, last_sample[1]))
+    # A feed outage inside the window would otherwise be interpolated as real prices.
+    if any(t1 - t0 > 2 * max_gap for (t0, _), (t1, _) in zip(points, points[1:])):
+        return None
     area = 0.0
     for (t0, p0), (t1, p1) in zip(points, points[1:]):
         area += 0.5 * (p0 + p1) * (t1 - t0)

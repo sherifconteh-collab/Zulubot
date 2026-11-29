@@ -302,7 +302,7 @@ class HarUpDownConfig:
     price_history_seconds: float = 1500.0    # must cover 15 min of HAR input plus a 15m window
     min_history_seconds: float = 600.0       # warm-up before the first trade
     max_price_age_seconds: float = 20.0      # skip when the spot feed is stale
-    max_reference_gap_seconds: float = 20.0  # window-start price must be this close to a sample
+    max_reference_gap_seconds: float = 30.0  # window-start price must be this close to a sample; interior gaps may reach twice this
     # Valuation
     student_t_df: float = 4.0                # fat tails; must be > 2
     settlement: str = "twap"                 # twap (market rule) | spot (closing price)

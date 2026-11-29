@@ -178,6 +178,15 @@ class PriceSeriesTests(unittest.TestCase):
         self.assertIsNone(time_weighted_average(self.SAMPLES, 0.0, 300.0, 20.0))
         self.assertIsNotNone(time_weighted_average(self.SAMPLES, 0.0, 55.0, 20.0))
 
+    def test_average_rejects_an_outage_inside_the_window(self) -> None:
+        outage = [(0.0, 100.0), (10.0, 100.0), (290.0, 100.0), (300.0, 100.0)]
+        self.assertIsNone(time_weighted_average(outage, 0.0, 300.0, 20.0))
+
+    def test_average_accepts_normal_scan_spacing(self) -> None:
+        # Ticks arrive a little over 20s apart in production; that is not an outage.
+        ticks = [(i * 20.2, 100.0 + i * 0.01) for i in range(0, 30)]
+        self.assertIsNotNone(time_weighted_average(ticks, 0.0, 580.0, 30.0))
+
     def test_time_weighted_average(self) -> None:
         # Trapezoids: (100+110)/2*10 + 110*10 + (110+90)/2*20 = 1050 + 1100 + 2000
         self.assertAlmostEqual(time_weighted_average(self.SAMPLES, 0.0, 40.0, 20.0), 4150.0 / 40.0)

@@ -277,6 +277,28 @@ class KalshiStrategyTests(unittest.TestCase):
         self.assertLessEqual(pos.quantity * pos.entry_price, self.config.max_trade_usd + 0.01)
         self.assertLess(state.cash_reserves["kalshi"], 5_000.0)
 
+    def test_live_limit_keeps_the_minimum_edge_after_fees(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        state = self._state(reserve=5_000.0)
+        res = self._run(self._strategy(samples, kalshi, live=True), state)
+        order = kalshi.orders[0]
+        prob = res["evaluations"][0]["sides"]["Down"]["prob"]
+        limit = order["price_cents"] / 100
+        fee = 0.07 * limit * (1 - limit)
+        self.assertGreaterEqual(prob - (limit + fee), self.config.min_edge - 1e-9)
+        pos = next(iter(state.positions.values()))
+        self.assertGreaterEqual(prob - pos.entry_price, self.config.min_edge - 1e-9)
+
+    def test_live_limit_is_capped_below_the_slippage_allowance_when_edge_is_tight(self) -> None:
+        # Slippage would allow 52c, but at 51c+ the edge falls under min_edge, so the limit stops at 50c.
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        tight = HarUpDownKalshiConfig(enabled=True, har_min_fit_samples=10_000, min_edge=0.1595)
+        state = self._state(reserve=5_000.0)
+        self._run(self._strategy(samples, kalshi, live=True, cfg=tight), state)
+        self.assertEqual(kalshi.orders[0]["price_cents"], 50)
+
     def test_live_unfilled_or_rejected_order_books_nothing(self) -> None:
         samples = self._samples(drift_to=99_850.0)
         for setup, reason in (("fill0", "order_not_filled"), ("fail", "order_failed")):
