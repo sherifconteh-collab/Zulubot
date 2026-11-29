@@ -401,6 +401,22 @@ class KalshiStrategyTests(unittest.TestCase):
                 self.assertAlmostEqual(state.cash, cash_before, places=2)
                 self.assertLess(state.realized_pnl, 0)
 
+    def test_live_settlement_does_not_credit_cash_the_exchange_already_paid(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        strat = self._strategy(samples, kalshi, live=True)
+        state = self._state(reserve=5_000.0)
+        self._run(strat, state)
+        symbol = next(iter(state.positions))
+        bucket_after_buy = state.cash_reserves["kalshi"]
+        kalshi.settled_result = "no"  # Down wins
+        after = datetime.fromtimestamp(CLOSE_TS + 10, tz=timezone.utc)
+        strat.feed.samples = samples + [(CLOSE_TS + 8, 99_850.0)]  # type: ignore[attr-defined]
+        res = strat.run_once(state, broker=self.paper, risk_manager=self.risk, now=after)
+        self.assertEqual(res["closes"], [symbol])
+        self.assertAlmostEqual(state.cash_reserves["kalshi"], bucket_after_buy, places=6)
+        self.assertGreater(state.realized_pnl, 0)
+
     def test_falls_back_to_feed_when_kalshi_has_no_result(self) -> None:
         samples = self._samples(drift_to=99_850.0)
         kalshi = FakeKalshi(_book(0.50, 0.50))

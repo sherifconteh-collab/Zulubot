@@ -393,7 +393,14 @@ class KalshiHarUpDownStrategy:
             winner, source = resolved
             held_up = pos.meta.get("side") == "yes"
             price = 1.0 if (winner == "Up") == held_up else 0.0
+            proceeds = pos.quantity * price
             if broker.close_position(state, symbol=symbol, price=price, reason=f"settled:{winner}:{source}"):
+                bucket = pos.meta.get("cash_bucket")
+                if pos.meta.get("live") and bucket:
+                    # Live cash is synced from Kalshi every cycle, so the exchange has already
+                    # paid (or will pay) this settlement; crediting it again would inflate the
+                    # balance the next order is sized from. Realized P&L is still recorded.
+                    state.cash_reserves[bucket] = float(state.cash_reserves.get(bucket, 0.0)) - proceeds
                 closed.append(symbol)
                 result["decisions"].append(self._decision(
                     symbol, "settle", f"settled_{winner.lower()}", {"source": source, "price": price},
