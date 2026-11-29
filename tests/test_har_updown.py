@@ -173,6 +173,11 @@ class PriceSeriesTests(unittest.TestCase):
         self.assertIsNone(price_at(self.SAMPLES, -1.0, 20.0))
         self.assertIsNone(price_at(self.SAMPLES, 41.0, 20.0))
 
+    def test_average_refuses_to_extend_a_stale_last_price(self) -> None:
+        # Samples stop at 40s; an average through 300s would invent 260s of price.
+        self.assertIsNone(time_weighted_average(self.SAMPLES, 0.0, 300.0, 20.0))
+        self.assertIsNotNone(time_weighted_average(self.SAMPLES, 0.0, 55.0, 20.0))
+
     def test_time_weighted_average(self) -> None:
         # Trapezoids: (100+110)/2*10 + 110*10 + (110+90)/2*20 = 1050 + 1100 + 2000
         self.assertAlmostEqual(time_weighted_average(self.SAMPLES, 0.0, 40.0, 20.0), 4150.0 / 40.0)

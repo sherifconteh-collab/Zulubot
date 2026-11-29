@@ -88,8 +88,8 @@ def time_weighted_average(
     for sample in samples:
         if sample[0] <= end:
             last_sample = sample
-    if last_sample is None:
-        return None
+    if last_sample is None or end - last_sample[0] > max_gap:
+        return None  # the feed stopped before `end`; do not invent the missing segment
     points: list[Sample] = [(start, first)]
     points.extend(s for s in samples if start < s[0] <= end)
     if points[-1][0] < end:
