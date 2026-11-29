@@ -263,6 +263,20 @@ class KalshiStrategyTests(unittest.TestCase):
         self.assertEqual(pos.meta["cash_bucket"], "kalshi")
         self.assertEqual(state.cash, 10_000.0)  # paid from the Kalshi bucket
 
+    def test_live_sizes_from_the_kalshi_bucket_when_main_cash_is_zero(self) -> None:
+        # Live mode with Coinbase trading off syncs state.cash to 0; only Kalshi is funded.
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        state = self._state(reserve=5_000.0)
+        state.cash = 0.0
+        res = self._run(self._strategy(samples, kalshi, live=True), state)
+        self.assertEqual(res["evaluations"][0]["action"], "buy_down", res["evaluations"][0])
+        pos = next(iter(state.positions.values()))
+        self.assertEqual(pos.meta["cash_bucket"], "kalshi")
+        # Capped by the position fraction of the bucket (10% of 5,000), then max_trade_usd.
+        self.assertLessEqual(pos.quantity * pos.entry_price, self.config.max_trade_usd + 0.01)
+        self.assertLess(state.cash_reserves["kalshi"], 5_000.0)
+
     def test_live_unfilled_or_rejected_order_books_nothing(self) -> None:
         samples = self._samples(drift_to=99_850.0)
         for setup, reason in (("fill0", "order_not_filled"), ("fail", "order_failed")):

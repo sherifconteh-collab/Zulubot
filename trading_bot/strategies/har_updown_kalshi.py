@@ -264,7 +264,9 @@ class KalshiHarUpDownStrategy:
         budget = min(
             equity * cfg.kelly_fraction * kelly_fraction(side["prob"], side["all_in"]),
             cfg.max_trade_usd,
-            risk_manager.position_notional(state, equity, symbol=ticker),
+            # Not risk_manager.position_notional: it caps at state.cash, which is zero in live
+            # mode when Coinbase trading is off even though the Kalshi bucket is funded.
+            equity * risk_manager.config.max_position_fraction,
             broker.get_cash_balance(state, cash_bucket=bucket),
         )
         if budget < cfg.min_trade_usd:
