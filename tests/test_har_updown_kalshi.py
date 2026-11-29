@@ -115,6 +115,8 @@ class FakeKalshi:
         self.settled_result = ""
         self.orders: list[dict[str, Any]] = []
         self.fill_count: int | None = None
+        self.order_extra: dict[str, Any] = {}
+        self.no_fill_fields = False
         self.fail_order = False
         self.market_calls = 0
 
@@ -134,8 +136,10 @@ class FakeKalshi:
         if self.fail_order:
             raise RuntimeError("rejected")
         self.orders.append(kwargs)
+        if self.no_fill_fields:
+            return {"order": {"order_id": "x"}}
         n = kwargs["count"] if self.fill_count is None else self.fill_count
-        return {"order": {"fill_count": n}}
+        return {"order": {"fill_count": n, **self.order_extra}}
 
 
 def _book(up_ask: float, down_ask: float, size: float = 500.0) -> dict[str, Any]:
@@ -271,6 +275,64 @@ class KalshiStrategyTests(unittest.TestCase):
             res = self._run(self._strategy(samples, kalshi, live=True), state)
             self.assertEqual(res["evaluations"][0]["reason"], reason)
             self.assertEqual(state.positions, {})
+
+    def test_live_books_the_confirmed_cost_not_the_snapshot(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        kalshi.fill_count = 10
+        kalshi.order_extra = {"taker_fill_cost_dollars": "5.40", "taker_fees_dollars": "0.18"}
+        state = self._state(reserve=5_000.0)
+        self._run(self._strategy(samples, kalshi, live=True), state)
+        pos = next(iter(state.positions.values()))
+        self.assertEqual(pos.quantity, 10)
+        self.assertAlmostEqual(pos.entry_price, 0.558, places=3)  # (5.40 + 0.18) / 10, above the 0.50 ask
+
+    def test_live_without_a_cost_in_the_response_books_the_worst_case(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        state = self._state(reserve=5_000.0)
+        self._run(self._strategy(samples, kalshi, live=True), state)
+        order = kalshi.orders[0]
+        pos = next(iter(state.positions.values()))
+        self.assertGreaterEqual(pos.entry_price, order["price_cents"] / 100)  # limit plus fee
+        self.assertLessEqual(pos.quantity * pos.entry_price, self.config.max_trade_usd + 0.01)
+
+    def test_live_order_with_unreadable_fill_count_books_nothing(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        kalshi.no_fill_fields = True
+        state = self._state(reserve=5_000.0)
+        res = self._run(self._strategy(samples, kalshi, live=True), state)
+        self.assertEqual(res["evaluations"][0]["reason"], "fill_unknown")
+        self.assertEqual(state.positions, {})
+
+    def test_live_position_is_never_settled_from_the_feed(self) -> None:
+        samples = self._samples(drift_to=99_850.0)
+        kalshi = FakeKalshi(_book(0.50, 0.50))
+        strat = self._strategy(samples, kalshi, live=True)
+        state = self._state(reserve=5_000.0)
+        self._run(strat, state)
+        symbol = next(iter(state.positions))
+        tail = [(NOW_TS + 5 * i, 99_850.0) for i in range(1, 140)]
+        strat.feed.samples = samples + tail + [(CLOSE_TS + 315, 99_850.0)]  # type: ignore[attr-defined]
+        later = datetime.fromtimestamp(CLOSE_TS + 320, tz=timezone.utc)
+        res = strat.run_once(state, broker=self.paper, risk_manager=self.risk, now=later)
+        self.assertEqual(res["closes"], [])
+        self.assertIn(symbol, state.positions)
+        kalshi.settled_result = "no"
+        res = strat.run_once(state, broker=self.paper, risk_manager=self.risk, now=later)
+        self.assertEqual(res["closes"], [symbol])
+
+    def test_tick_recorded_after_now_is_included(self) -> None:
+        # Ticks 20.2s apart, the newest stamped a moment after `now` (the feed fetches after
+        # the service captures the time): every HAR window must still see enough returns.
+        samples = _walk(31, OPEN_TS - 900, 1350, step=5)
+        samples = [(OPEN_TS - 900 + i * 20.2, p) for i, (_, p) in enumerate(samples[:70])]
+        now = datetime.fromtimestamp(samples[-1][0] - 0.4, tz=timezone.utc)
+        res = self._strategy(samples, FakeKalshi(_book(0.50, 0.50))).run_once(
+            self._state(), broker=self.paper, risk_manager=self.risk, now=now)
+        self.assertNotEqual(res["status"], "insufficient_ticks")
+        self.assertIn("model", res)
 
     def test_paper_mode_never_calls_place_order(self) -> None:
         samples = self._samples(drift_to=99_850.0)

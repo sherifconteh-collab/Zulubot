@@ -459,7 +459,9 @@ class HarUpDownStrategyTests(unittest.TestCase):
     def test_window_timing_gate(self) -> None:
         books = {"up_token": [(0.50, 500.0)], "down_token": [(0.50, 500.0)]}
         early = datetime.fromtimestamp(START + 5, tz=timezone.utc)
-        strategy = self._strategy(self._samples(drift_to=99_985.0), books)
+        # The feed only holds ticks up to "now", as it would live.
+        samples = [(t, p) for t, p in self._samples(drift_to=99_985.0) if t <= START + 5]
+        strategy = self._strategy(samples, books)
         result = strategy.run_once(self._state(), broker=self.paper, risk_manager=self.risk, now=early)
         self.assertEqual(result["opens"], [])
         self.assertEqual(result["evaluations"][0]["reason"], "window_timing")
@@ -510,7 +512,7 @@ class HarUpDownStrategyTests(unittest.TestCase):
         strategy, state = self._strategy(samples, books), self._state()
         symbol = self._open_position(strategy, state)
         tail = [(START + 30 * 5 + 5 * i, 99_985.0) for i in range(1, 140)]
-        strategy.feed.samples = samples + tail  # type: ignore[attr-defined]
+        strategy.feed.samples = samples + [x for x in tail if x[0] <= START + WINDOW + 60]  # type: ignore[attr-defined]
 
         soon = datetime.fromtimestamp(START + WINDOW + 60, tz=timezone.utc)
         self.assertEqual(strategy.run_once(state, broker=self.paper, risk_manager=self.risk, now=soon)["closes"], [])

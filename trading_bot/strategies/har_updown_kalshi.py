@@ -98,7 +98,9 @@ class KalshiHarUpDownStrategy:
 
         self.feed.record_current_prices()
         samples = self.feed.get_history(cfg.product_id)
-        ts = now.timestamp()
+        # The feed stamps the tick when it is fetched, which is after `now` was taken; a
+        # valuation time before the newest tick would drop it from every window.
+        ts = max(now.timestamp(), samples[-1][0]) if samples else now.timestamp()
 
         result["closes"] = self._settle_positions(state, broker, samples, ts, result)
 
@@ -278,33 +280,47 @@ class KalshiHarUpDownStrategy:
         contracts = int(fill.shares)
         if side["prob"] - fill.avg_price < cfg.min_edge:
             return skip("slippage_kills_edge")
+        # A live order can fill anywhere up to the limit, so size it to the worst price
+        # and book the confirmed cost; paper fills at the walked book price.
+        limit_cents = min(99, math.ceil(limit_price * 100))
+        worst_case_price = limit_cents / 100 + taker_fee_per_share(limit_cents / 100, rate=cfg.fee_coefficient)
+        booked_price = fill.avg_price
+        if self.live_trading:
+            contracts = min(contracts, math.floor(budget / worst_case_price))
+            if contracts < 1:
+                return skip("size_below_minimum")
 
         kalshi_side = "yes" if name == "Up" else "no"
         if self.live_trading:
             try:
                 order = self.kalshi.place_order(
                     ticker=ticker, side=kalshi_side, action="buy", count=contracts,
-                    price_cents=min(99, math.ceil(limit_price * 100)),
+                    price_cents=limit_cents,
                     time_in_force="immediate_or_cancel",
                 )
             except Exception as exc:
                 self.logger.error("Kalshi order failed for %s: %s", ticker, exc)
                 return skip("order_failed")
             filled = order_fill_count(order)
-            if filled is not None:
-                if filled < 1:
-                    return skip("order_not_filled")
-                contracts = min(contracts, filled)
+            if filled is None:
+                # Acknowledged but unreadable: booking the full size could invent exposure.
+                # Any real fill is picked up by the account sync.
+                self.logger.error("Kalshi order for %s returned no fill count: %s", ticker, order)
+                return skip("fill_unknown")
+            if filled < 1:
+                return skip("order_not_filled")
+            contracts = min(contracts, filled)
+            booked_price = _executed_price(order, contracts, worst_case_price)
 
         symbol = f"KAL:{ticker}:{kalshi_side.upper()}"
-        fill_edge = side["prob"] - fill.avg_price
+        fill_edge = side["prob"] - booked_price
         position = broker.open_position(
             state,
             symbol=symbol,
             asset_type="prediction",
             strategy=STRATEGY_NAME,
-            price=fill.avg_price,
-            notional=contracts * fill.avg_price,
+            price=booked_price,
+            notional=contracts * booked_price,
             opened_at=now,
             cash_bucket=bucket,
             meta={
@@ -326,13 +342,13 @@ class KalshiHarUpDownStrategy:
             return skip("broker_rejected")
 
         evaluation.update(action=f"buy_{name.lower()}", edge=round(fill_edge, 4),
-                          cost=round(contracts * fill.avg_price, 2), contracts=contracts)
+                          cost=round(contracts * booked_price, 2), contracts=contracts)
         result["opens"].append(symbol)
         result["decisions"].append(self._decision(
             symbol, f"buy_{name.lower()}", "har_student_t_edge",
             {
                 "p_model": round(side["prob"], 4), "ask": round(side["ask"], 4),
-                "all_in_price": round(fill.avg_price, 4), "edge": round(fill_edge, 4),
+                "all_in_price": round(booked_price, 4), "edge": round(fill_edge, 4),
                 "remaining_s": round(valuation.remaining, 1), "live": self.live_trading,
             },
         ))
@@ -386,6 +402,10 @@ class KalshiHarUpDownStrategy:
             return ("Up" if outcome == "yes" else "Down"), "kalshi"
         if ts - end < self.config.settle_fallback_seconds:
             return None
+        if meta.get("live"):
+            # The contract settles on BRTI, not our feed; a real position waits for Kalshi.
+            self.logger.warning("Live position %s still awaiting Kalshi's result.", meta.get("ticker"))
+            return None
         reference = float(meta.get("reference_price", 0.0))
         w = self.config.avg_window_seconds
         final = time_weighted_average(samples, end - w, end, self.config.max_reference_gap_seconds)
@@ -426,6 +446,20 @@ class KalshiHarUpDownStrategy:
             "strategy": STRATEGY_NAME, "symbol": symbol, "action": action,
             "reason": reason, "signals": signals,
         }
+
+
+def _executed_price(order: dict[str, Any], contracts: int, fallback: float) -> float:
+    """All-in dollars per contract from an order response, or ``fallback`` if unreported.
+
+    Only the ``*_dollars`` fields are trusted (legacy fields are in cents).  The fallback
+    is the worst-case price, so an unreadable response overstates cost rather than profit.
+    """
+    body = order.get("order", order) if isinstance(order, dict) else {}
+    cost = _to_float(body.get("taker_fill_cost_dollars")) + _to_float(body.get("maker_fill_cost_dollars"))
+    fees = _to_float(body.get("taker_fees_dollars")) + _to_float(body.get("maker_fees_dollars"))
+    if cost > 0 and contracts > 0:
+        return min(0.99, (cost + fees) / contracts)
+    return fallback
 
 
 def _to_float(value: Any) -> float:

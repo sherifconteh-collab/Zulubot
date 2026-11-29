@@ -317,7 +317,9 @@ class HarUpDownStrategy:
 
         self.feed.record_current_prices()
         samples = self.feed.get_history(cfg.product_id)
-        ts = now.timestamp()
+        # The feed stamps the tick when it is fetched, which is after `now` was taken; a
+        # valuation time before the newest tick would drop it from every window.
+        ts = max(now.timestamp(), samples[-1][0]) if samples else now.timestamp()
 
         result["closes"] = self._settle_positions(state, samples, ts, result)
 
