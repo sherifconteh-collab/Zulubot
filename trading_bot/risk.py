@@ -167,6 +167,8 @@ class RiskManager:
 
         to_close: list[str] = []
         for symbol, position in state.positions.items():
+            if position.meta.get("hold_to_settlement"):
+                continue  # binary bets that are held to settlement have no stop
             high = state.position_high_watermarks.get(symbol, position.entry_price)
             if high <= 0:
                 continue

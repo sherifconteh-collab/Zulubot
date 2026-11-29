@@ -7,6 +7,7 @@ Two public APIs (no auth required):
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
@@ -94,6 +95,32 @@ class PolymarketGammaClient(BaseHttpClient):
             return None
         return self._parse_market(payload)
 
+    def get_market_by_slug(
+        self, slug: str, *, closed: bool = False
+    ) -> tuple[PolymarketMarket, dict[str, Any]] | None:
+        """Look a market up by slug; returns the parsed market and the raw Gamma payload.
+
+        The raw payload is returned too because it carries fields the model does
+        not (``feeSchedule``, ``bestAsk``, ``orderMinSize``, ``closed``).
+        Up/Down crypto markets have deterministic slugs such as
+        ``btc-updown-5m-<window start epoch>``.  Gamma only returns a settled
+        market when asked with ``closed=True``.
+        """
+        params: dict[str, Any] = {"slug": slug}
+        if closed:
+            params["closed"] = "true"
+        try:
+            payload = self._get_json("markets", params)
+        except Exception as exc:
+            self.logger.warning("Failed to get market by slug %s: %s", slug, exc)
+            return None
+        if not isinstance(payload, list) or not payload or not isinstance(payload[0], dict):
+            return None
+        market = self._parse_market(payload[0])
+        if market is None:
+            return None
+        return market, payload[0]
+
     def _parse_market(self, data: dict[str, Any]) -> PolymarketMarket | None:
         """Parse a Gamma API market response into a PolymarketMarket."""
         condition_id = data.get("conditionId") or data.get("condition_id", "")
@@ -120,9 +147,7 @@ class PolymarketGammaClient(BaseHttpClient):
                     no_price = price
         else:
             # Fallback: clobTokenIds field (comma-separated or list)
-            clob_ids = data.get("clobTokenIds", [])
-            if isinstance(clob_ids, str):
-                clob_ids = [t.strip() for t in clob_ids.split(",") if t.strip()]
+            clob_ids = _parse_id_list(data.get("clobTokenIds", []))
             if len(clob_ids) >= 2:
                 yes_token_id = clob_ids[0]
                 no_token_id = clob_ids[1]
@@ -131,7 +156,6 @@ class PolymarketGammaClient(BaseHttpClient):
             outcome_prices = data.get("outcomePrices", [])
             if isinstance(outcome_prices, str):
                 try:
-                    import json
                     outcome_prices = json.loads(outcome_prices)
                 except (json.JSONDecodeError, TypeError):
                     outcome_prices = []
@@ -209,6 +233,23 @@ class PolymarketClobClient(BaseHttpClient):
         except Exception as exc:
             self.logger.warning("Failed to get CLOB market info for %s: %s", condition_id[:12], exc)
             return {}
+
+
+def _parse_id_list(value: Any) -> list[str]:
+    """Token ids arrive as a list, a JSON-encoded list string, or a comma-separated string."""
+    if isinstance(value, list):
+        return [str(t) for t in value if str(t).strip()]
+    if not isinstance(value, str):
+        return []
+    text = value.strip()
+    if text.startswith("["):
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            decoded = None
+        if isinstance(decoded, list):
+            return [str(t) for t in decoded if str(t).strip()]
+    return [t.strip().strip('"') for t in text.strip("[]").split(",") if t.strip().strip('"')]
 
 
 def _safe_float(value: Any) -> float:

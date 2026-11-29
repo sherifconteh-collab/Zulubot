@@ -1321,6 +1321,8 @@ class TradingTelegramBot:
             "ai": self._cmd_ai,
             "history": self._cmd_history,
             "btc5min": self._cmd_btc5min,
+            "harupdown": self._cmd_harupdown,
+            "harkalshi": self._cmd_harkalshi,
             "markov": self._cmd_markov,
             "options": self._cmd_options,
             "help": self._cmd_help,
@@ -1355,7 +1357,7 @@ class TradingTelegramBot:
             "/leads — current watchlist (skipped buys + top targets)\n"
             "\n"
             "<b>Run</b>\n"
-            "/crypto /stocks /rotation /gdp /perps /sports /polymarket /btc5min /markov /options\n"
+            "/crypto /stocks /rotation /gdp /perps /sports /polymarket /btc5min /harupdown /harkalshi /markov /options\n"
             "/gdp — GDP nowcast vs Kalshi prices (read-only, no orders)\n"
             "/cryptomarkets — BTC/ETH price model vs Kalshi (read-only, no orders)\n"
             "/backtest [range]\n"
@@ -1454,6 +1456,42 @@ class TradingTelegramBot:
             result = self._service.run("polymarket")
             result["force_send"] = True
             await self.send_trade_alert(result)
+        except Exception as exc:
+            await update.message.reply_text(f"Error: {exc}")  # type: ignore[union-attr]
+
+    async def _cmd_harupdown(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._check_auth(update):
+            return
+        await self._har_report(update, "har_updown", "Polymarket Up/Down (HAR + Student-t)")
+
+    async def _cmd_harkalshi(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._check_auth(update):
+            return
+        await self._har_report(update, "har_kalshi", "Kalshi 15m Up/Down (HAR + Student-t)")
+
+    async def _har_report(self, update: Update, command: str, title: str) -> None:
+        """Run one cycle and reply; callers have already checked authorization."""
+        if self._service is None:
+            await update.message.reply_text("Service not initialized.")  # type: ignore[union-attr]
+            return
+        try:
+            result = self._service.run(command)
+            har = result.get("modules", result).get(command, {})
+            lines = [f"<b>{title}</b>  status: {har.get('status', 'unknown')}"]
+            model = har.get("model") or {}
+            if model:
+                lines.append(
+                    f"Spot ${model.get('spot', 0):,.0f}  vol {model.get('annualized_vol_pct', 0):.0f}% ann."
+                    f"  HAR fit: {'online' if model.get('har_fitted') else 'prior'}"
+                )
+            for ev in har.get("evaluations", []):
+                p_up = ev.get("p_up")
+                detail = f"P(Up) {p_up:.1%}" if p_up is not None else ""
+                outcome = ev.get("action") if ev.get("action") != "skip" else f"skip ({ev.get('reason', '?')})"
+                lines.append(f"{ev.get('slug') or ev.get('ticker', '?')}  {detail}  {outcome}")
+            if not har.get("evaluations"):
+                lines.append("No window evaluated this cycle.")
+            await update.message.reply_text("\n".join(lines), parse_mode="HTML")  # type: ignore[union-attr]
         except Exception as exc:
             await update.message.reply_text(f"Error: {exc}")  # type: ignore[union-attr]
 
